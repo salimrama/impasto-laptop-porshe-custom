@@ -9,16 +9,22 @@
 # │                                                                          │
 # ╰──────────────────────────────────────────────────────────────────────────╯
 
-"""The development servers this user has listening, as JSON.
+"""The development servers and containers this user has listening, as JSON.
 
-  list              every TCP port in LISTEN held by a process of this user
-                    started inside a project under $HOME
-  stop PID PORT     end the server that holds PORT, as Ctrl+C would
+  list                every TCP port in LISTEN held by a process of this user
+                      started inside a project under $HOME, plus every
+                      published TCP port of a container this user can see
+  stop PID PORT       end the server that holds PORT, as Ctrl+C would
+  stop-container NAME stop a Docker container by name
 
 A project is a directory with a marker in it (package.json, Cargo.toml, a git
 checkout…), found by walking up from the process's working directory; a
 listener outside one is somebody's daemon and is left out. The sockets come
 from `ss`, which shows the owning process only for this user's own.
+
+Containers publish their ports differently: Docker Desktop forwards them from
+its own VM, so `ss` names no host process for them. The Docker CLI knows the
+owner, the Compose project and the status, so that is the second source.
 """
 
 import json
@@ -36,6 +42,9 @@ MARKERS = (
     "composer.json", "mix.exs", "pom.xml", "build.gradle", "build.gradle.kts",
     ".git",
 )
+
+# Docker Desktop answers in a second or two on a cold call; give it room.
+DOCKER_TIMEOUT = 8
 
 # Executables whose first argument is the program actually running.
 INTERPRETERS = ("node", "nodejs", "bun", "deno", "python", "ruby", "php")
@@ -77,6 +86,22 @@ def sockets():
 
 def loopback(host):
     return host.startswith(("127.", "::ffff:127.")) or host in ("::1", "localhost")
+
+
+def published(ports):
+    """(host port, host) for each published TCP mapping in `docker ps`."""
+    for part in ports.split(","):
+        part = part.strip()
+        if "->" not in part:
+            continue
+        left, right = part.split("->", 1)
+        _, _, proto = right.rpartition("/")
+        if proto != "tcp":
+            continue
+        host, _, port = left.rpartition(":")
+        host = host.strip("[]").split("%")[0]
+        if port.isdigit():
+            yield int(port), host
 
 
 def project(cwd):
@@ -173,20 +198,78 @@ def describe(pid, btime):
     }
 
 
-def servers():
-    listening = sockets()
-    if listening is None:
-        return None
-    btime = boot_time()
-    known, rows = {}, {}
-    for pid, port, host in listening:
-        if pid not in known:
-            known[pid] = describe(pid, btime)
-        if known[pid] is None:
+def docker_rows():
+    """A row per published TCP port of a container this user can see.
+
+    Docker Desktop forwards from its own VM, so the sockets never name a
+    host process (`ss` shows no pid for them). The CLI knows the owner,
+    the Compose project and the status, so it is the source here.
+    """
+    try:
+        result = subprocess.run(
+            ["docker", "ps", "--format", "{{json .}}"],
+            capture_output=True, text=True, timeout=DOCKER_TIMEOUT, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    if result.returncode != 0:
+        return []
+
+    rows = []
+    for line in result.stdout.splitlines():
+        line = line.strip()
+        if line == "":
             continue
-        row = rows.setdefault((pid, port), dict(known[pid], port=port, network=False))
-        row["network"] = row["network"] or not loopback(host)
-    return sorted(rows.values(), key=lambda row: row["port"])
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        labels = {}
+        for part in (entry.get("Labels") or "").split(","):
+            key, _, value = part.partition("=")
+            if key:
+                labels[key] = value
+        working = labels.get("com.docker.compose.project.working_dir", "")
+        project = labels.get("com.docker.compose.project", "")
+        if working:
+            project = os.path.basename(working)
+        name = entry.get("Names") or project or entry.get("ID", "")[:12]
+        for port, host in published(entry.get("Ports", "")):
+            rows.append({
+                "pid": 0,
+                "project": project or name,
+                "path": ("~" + working[len(HOME):])
+                    if working.startswith(HOME) else working,
+                "runner": entry.get("Image", ""),
+                "kind": "docker",
+                "started": 0,
+                "since": entry.get("Status", ""),
+                "container": name,
+                "service": labels.get("com.docker.compose.service", ""),
+                "port": port,
+                "network": not loopback(host),
+            })
+    return rows
+
+
+def servers():
+    """Every port this user's work is listening on, containers included."""
+    native = {}
+    listening = sockets()
+    if listening is not None:
+        btime = boot_time()
+        known = {}
+        for pid, port, host in listening:
+            if pid not in known:
+                known[pid] = describe(pid, btime)
+            if known[pid] is None:
+                continue
+            row = native.setdefault(
+                (pid, port), dict(known[pid], port=port, network=False))
+            row["network"] = row["network"] or not loopback(host)
+    rows = list(native.values())
+    rows.extend(docker_rows())
+    return sorted(rows, key=lambda row: (row["port"], row["project"]))
 
 
 def alive(pid):
@@ -230,12 +313,39 @@ def stop(pid, port):
     return {"stopped": wait(pid, 2)}
 
 
+def stop_container(name):
+    """Stop a container by name, the way the panel's round does."""
+    if name == "":
+        return {"error": "no container named"}
+    try:
+        listed = subprocess.run(
+            ["docker", "ps", "--format", "{{.Names}}"],
+            capture_output=True, text=True, timeout=DOCKER_TIMEOUT, check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        return {"error": f"docker is not reachable: {error}"}
+    if name not in listed.stdout.split():
+        return {"error": f"no container named {name}"}
+    try:
+        done = subprocess.run(
+            ["docker", "stop", name],
+            capture_output=True, text=True, timeout=30, check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        return {"error": f"docker could not stop {name}: {error}"}
+    if done.returncode != 0:
+        return {"error": done.stderr.strip() or f"docker could not stop {name}"}
+    return {"stopped": True}
+
+
 def main():
     verb = sys.argv[1] if len(sys.argv) > 1 else "list"
     if verb == "list":
         print(json.dumps({"servers": servers()}))
     elif verb == "stop" and len(sys.argv) == 4 and sys.argv[2].isdigit() and sys.argv[3].isdigit():
         print(json.dumps(stop(int(sys.argv[2]), int(sys.argv[3]))))
+    elif verb == "stop-container" and len(sys.argv) == 3:
+        print(json.dumps(stop_container(sys.argv[2])))
     else:
         print(__doc__, file=sys.stderr)
         sys.exit(2)

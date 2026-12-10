@@ -31,7 +31,7 @@ ColumnLayout {
 
     readonly property var glyphs: ({
         node: "󰎙", deno: "󰛦", python: "󰌠", rust: "󱘗", go: "󰟓",
-        ruby: "󰴭", php: "󰌟", java: "󰬷", other: "󰒋"
+        ruby: "󰴭", php: "󰌟", java: "󰬷", docker: "\ue7b0", other: "󰒋"
     })
 
     // A round answer: its glyph, lit under the pointer.
@@ -82,7 +82,7 @@ ColumnLayout {
             width: parent.width * 0.8
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.WordWrap
-            text: Tr.t("Start a server inside a project and its port appears here.")
+            text: Tr.t("Start a server inside a project, or a container, and its port appears here.")
             font.family: Theme.fontFamily
             font.pixelSize: Theme.fontSizeRegular
             color: Theme.textMuted
@@ -166,7 +166,9 @@ ColumnLayout {
                         width: parent.width
                         elide: Text.ElideRight
                         text: server.stopping ? Tr.t("Stopping")
-                            : [server.modelData.runner, ServersService.uptime(server.modelData.started)]
+                            : [server.modelData.runner,
+                               server.modelData.since
+                                   || ServersService.uptime(server.modelData.started)]
                                 .filter(part => part !== "").join(" · ")
                         font.family: Theme.fontFamily
                         font.pixelSize: Theme.fontSizeSmall
@@ -223,7 +225,11 @@ ColumnLayout {
                         glyph: "󰓛"
                         danger: true
                         live: !server.stopping && ServersService.stopping === 0
-                        onPressed: ServersService.stop(server.modelData.pid, server.modelData.port)
+                        onPressed: server.modelData.kind === "docker"
+                            ? ServersService.stopContainer(server.modelData.container,
+                                                           server.modelData.port)
+                            : ServersService.stop(server.modelData.pid,
+                                                  server.modelData.port)
                     }
                 }
             }

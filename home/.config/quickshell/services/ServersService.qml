@@ -125,4 +125,15 @@ Singleton {
         root.stopper.command = [root.script, "stop", String(pid), String(port)]
         root.stopper.running = true
     }
+
+    // Containers stop through Docker, not a signal: `docker stop` has its
+    // own grace period and its own name.
+    function stopContainer(name: string, port: int): void {
+        if (root.stopper.running)
+            return
+        root.error = ""
+        root.stopping = port
+        root.stopper.command = [root.script, "stop-container", name]
+        root.stopper.running = true
+    }
 }

@@ -17,6 +17,7 @@ below.
 | Workspace strip | sixteen workspaces per screen instead of ten | yes (code) |
 | File manager (Nautilus) | WhiteSur-Dark windows and WhiteSur-dark icons | no (user-level) |
 | Login screen (SDDM) | the `impasto` theme, over the personal Porsche wallpaper | yes (theme + config) |
+| Servers panel | Docker containers and their published ports, opened or stopped | yes (code) |
 
 The rest of the personal changes (gestures, scroll speed, gaps) are listed in
 the README's [Personal changes](../README.md#personal-changes).
@@ -176,6 +177,49 @@ Or restore the painting:
 ```sh
 sudo cp /usr/share/sddm/themes/impasto/background.painting.jpg \
         /usr/share/sddm/themes/impasto/background.jpg
+```
+
+---
+
+## 4. Servers panel: Docker containers
+
+The island's Servers panel (<kbd>SUPER</kbd> <kbd>O</kbd>) only knew about user
+processes started inside a project. Docker publishes its ports from its own
+backend/VM, so `ss` names no host process for them and the panel never saw a
+container. The panel now merges a Docker source.
+
+Files changed (all under `home/.config/`):
+
+- `quickshell/scripts/servers.py` — runs
+  `docker ps --format '{{json .}}'` beside `ss`. Each published TCP mapping
+  (`127.0.0.1:3000->3000/tcp`) becomes a row; the Compose project comes from
+  `com.docker.compose.project.working_dir`, else the project label, else the
+  container name. The image and Docker's own status fill the row. A new
+  `stop-container NAME` verb runs `docker stop`.
+- `quickshell/services/ServersService.qml` — `stopContainer(name, port)`.
+- `quickshell/bar/island/ServersPanel.qml` — the `docker` glyph, the `since`
+  field (Docker's "Up 25 minutes"), the stop round branching to Docker, and
+  the empty-state copy.
+- `quickshell/theme/Tr.qml` — the Spanish empty-state string.
+
+Behaviour:
+
+- One row per **published** TCP port; containers that publish nothing (a
+  worker, for instance) are not listed, and UDP mappings are skipped.
+- `this machine` or `the network too` follows the bind address, exactly as for
+  native servers.
+- Stopping a container stops the whole container, so a container with two
+  published ports (Mailpit's 1025 and 8025) loses both rows.
+- If Docker is absent, stopped, or refuses the call, `docker ps` fails and
+  only the native list is shown — no error, no delay beyond the 8 s timeout.
+
+Checked here with Docker Desktop: the Compose project's `app` (3000), `db`
+(5432) and `mailpit` (1025, 8025) appear; the unpublished `worker` does not.
+A throwaway container on 8098 appeared and stopped cleanly.
+
+```sh
+python3 ~/.config/quickshell/scripts/servers.py list
+python3 ~/.config/quickshell/scripts/servers.py stop-container <name>
 ```
 
 ---

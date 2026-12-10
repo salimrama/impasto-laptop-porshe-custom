@@ -308,6 +308,12 @@ files I touched are listed next to each change, so you can diff them against
 - **Nautilus in WhiteSur-Dark.** WhiteSur windows and icons, with the
   libadwaita colours written to `~/.config/gtk-4.0` (user-level, not versioned
   in this repository).
+- **Servers panel sees Docker.** <kbd>SUPER</kbd> <kbd>O</kbd> merges a
+  `docker ps` source with the native listening ports, so a container's
+  published port is opened, copied or stopped from the same panel
+  (`quickshell/scripts/servers.py`,
+  `quickshell/services/ServersService.qml`,
+  `quickshell/bar/island/ServersPanel.qml`).
 
 The full record — commands, backups and rollback for each change — is in
 [docs/personal-setup.md](docs/personal-setup.md).
