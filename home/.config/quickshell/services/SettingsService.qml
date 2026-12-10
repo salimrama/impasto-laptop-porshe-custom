@@ -122,6 +122,8 @@ Singleton {
     readonly property alias workspaceStyle: config.workspaceStyle
     readonly property alias workspaceApps: config.workspaceApps
     readonly property alias overviewScratchpads: config.overviewScratchpads
+    // Compose projects whose "inside" containers are hidden in the Servers panel.
+    readonly property alias serversCollapsed: config.serversCollapsed
     readonly property alias motionScale: config.motionScale
     readonly property alias motionCurve: config.motionCurve
     readonly property alias animationPreset: config.animationPreset
@@ -745,6 +747,10 @@ Singleton {
         // its app the first time); empty, a click toggles the workspace. A
         // window dropped on a tile is sent there. Edit in settings.json.
         property var overviewScratchpads: []
+
+        // Compose projects whose "inside" containers are hidden in the Servers
+        // panel, by project name. The application's row stays.
+        property var serversCollapsed: []
 
         // Percentage. 100 is the designed speed; 0 disables animation.
         property int motionScale: 100

@@ -98,7 +98,7 @@ ColumnLayout {
 
             // By key, so a row outlives the list being read again.
             model: ScriptModel {
-                values: ServersService.servers
+                values: ServersService.visibleServers
                 objectProp: "key"
             }
 
@@ -111,6 +111,15 @@ ColumnLayout {
                 readonly property bool running: server.modelData.running
                 readonly property var ports: server.modelData.ports ?? []
                 readonly property bool openable: running && ports.length > 0
+                // A Compose project's application row, with the services
+                // inside it folded under it.
+                readonly property bool child: (server.modelData.depth ?? 0) > 0
+                readonly property int children: server.modelData.children ?? 0
+                readonly property bool grouped: server.modelData.main === true
+                    && server.children > 0
+                readonly property bool collapsed: server.grouped
+                    && ServersService.isCollapsed(server.modelData.parent)
+                readonly property int indent: server.child || server.grouped ? 12 : 0
 
                 width: serverList.width
                 height: ServersService.rowHeight
@@ -134,8 +143,33 @@ ColumnLayout {
                     }
                 }
 
+                // The fold: a chevron on the application row, a branch on the
+                // services inside it.
+                Text {
+                    x: 4
+                    width: 14
+                    anchors.verticalCenter: parent.verticalCenter
+                    horizontalAlignment: Text.AlignHCenter
+                    text: server.grouped
+                        ? (server.collapsed ? "▸" : "▾")
+                        : server.child ? "└" : ""
+                    font.family: Theme.fontMono
+                    font.pixelSize: server.child ? 13 : 11
+                    color: server.grouped ? Theme.text : Theme.textMuted
+                    opacity: server.child ? 0.55 : 1
+                }
+
+                MouseArea {
+                    x: 0
+                    width: 24
+                    height: parent.height
+                    visible: server.grouped
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: ServersService.toggleCollapsed(server.modelData.parent)
+                }
+
                 Rectangle {
-                    x: 12
+                    x: 12 + server.indent
                     anchors.verticalCenter: parent.verticalCenter
                     width: 52
                     height: 52
@@ -152,19 +186,49 @@ ColumnLayout {
                 }
 
                 Column {
-                    x: 78
+                    x: 78 + server.indent
                     anchors.verticalCenter: parent.verticalCenter
-                    width: 230
+                    width: 230 - server.indent
                     spacing: 3
 
-                    Text {
+                    Row {
                         width: parent.width
-                        elide: Text.ElideRight
-                        text: server.modelData.project
-                        font.family: Theme.fontFamily
-                        font.pixelSize: Theme.fontSizeMedium
-                        font.weight: Font.Bold
-                        color: Theme.text
+                        spacing: 6
+
+                        Rectangle {
+                            id: mainBadge
+
+                            visible: server.grouped
+                            implicitWidth: mainLabel.implicitWidth + 12
+                            implicitHeight: 16
+                            radius: 8
+                            color: Theme.island
+                            border.color: Theme.islandBorder
+                            border.width: 1
+
+                            Text {
+                                id: mainLabel
+
+                                anchors.centerIn: parent
+                                text: Tr.t("MAIN")
+                                font.family: Theme.fontMono
+                                font.pixelSize: 9
+                                font.weight: Font.Bold
+                                color: Theme.textMuted
+                            }
+                        }
+
+                        Text {
+                            width: parent.width - (mainBadge.visible
+                                ? mainBadge.width + parent.spacing : 0)
+                            elide: Text.ElideRight
+                            text: server.child && (server.modelData.service ?? "") !== ""
+                                ? server.modelData.service : server.modelData.project
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.fontSizeMedium
+                            font.weight: Font.Bold
+                            color: Theme.text
+                        }
                     }
 
                     Text {
@@ -174,7 +238,9 @@ ColumnLayout {
                             ? Tr.t(server.running ? "Stopping" : "Starting")
                             : [server.modelData.runner,
                                server.modelData.since
-                                   || ServersService.uptime(server.modelData.started)]
+                                   || ServersService.uptime(server.modelData.started),
+                               server.collapsed
+                                   ? `${server.children} ${Tr.t("inside")}` : ""]
                                 .filter(part => part !== "").join(" · ")
                         font.family: Theme.fontFamily
                         font.pixelSize: Theme.fontSizeSmall

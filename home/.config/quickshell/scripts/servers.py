@@ -51,6 +51,9 @@ DOCKER_TIMEOUT = 8
 # `docker compose up` may create a missing stack before it starts.
 DOCKER_START_TIMEOUT = 120
 
+# Compose services that name the application itself, tried in this order.
+MAIN_SERVICES = ("app", "web", "server", "frontend", "api", "backend")
+
 # Executables whose first argument is the program actually running.
 INTERPRETERS = ("node", "nodejs", "bun", "deno", "python", "ruby", "php")
 
@@ -242,6 +245,19 @@ def stopped_mappings(names):
     return found
 
 
+def choose_main(rows):
+    """The service that names the application, else the first with a port."""
+    services = {row["service"] for row in rows}
+    for name in MAIN_SERVICES:
+        if name in services:
+            return name
+    published = [row for row in rows if row["ports"]]
+    if published:
+        return min(published, key=lambda row: row["port"])["service"]
+    running = [row for row in rows if row["running"]]
+    return (running or rows)[0]["service"]
+
+
 def docker_containers():
     """A row per container this user can see, stopped ones included.
 
@@ -249,7 +265,8 @@ def docker_containers():
     a host process (`ss` shows no pid for them). The CLI knows the owner,
     the Compose project, the state and the published ports, so it is the
     source here. One row per container: a service may publish two ports or
-    none at all.
+    none at all. A project's containers are grouped, the application's
+    service first and the ones inside it after.
     """
     try:
         result = subprocess.run(
@@ -307,11 +324,39 @@ def docker_containers():
             "running": entry.get("State") == "running",
             "container": name,
             "service": labels.get("com.docker.compose.service", ""),
+            "compose": labels.get("com.docker.compose.project", "") != "",
+            "parent": labels.get("com.docker.compose.project", ""),
+            "main": False,
+            "depth": 0,
+            "children": 0,
             "ports": ports,
             "port": ports[0] if ports else 0,
             "network": any(not loopback(host) for _, host in mappings),
         })
-    return rows
+
+    # Group a Compose project's services: the application first, the ones
+    # inside it after, running before stopped.
+    groups = {}
+    for row in rows:
+        if row["compose"]:
+            groups.setdefault(row["parent"], []).append(row)
+    for members in groups.values():
+        main = choose_main(members)
+        for row in members:
+            row["main"] = row["service"] == main
+            row["depth"] = 0 if row["main"] else 1
+            row["children"] = len(members) - 1 if row["main"] else 0
+
+    ordered = []
+    for project in sorted(groups):
+        members = groups[project]
+        members.sort(key=lambda row: (not row["main"], not row["running"],
+                                      row["service"]))
+        ordered.extend(members)
+    loose = [row for row in rows if not row["compose"]]
+    loose.sort(key=lambda row: (not row["running"], row["key"]))
+    ordered.extend(loose)
+    return ordered
 
 
 def servers():
@@ -332,8 +377,6 @@ def servers():
                                   port=port, network=False))
             row["network"] = row["network"] or not loopback(host)
     containers = docker_containers()
-    containers.sort(key=lambda row: (not row["running"],
-                                     row["port"] or 10**6, row["project"]))
     return sorted(native.values(), key=lambda row: (row["port"], row["project"])) \
         + containers
 

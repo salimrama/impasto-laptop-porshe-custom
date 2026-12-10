@@ -196,20 +196,35 @@ Files changed (all under `home/.config/`):
   (`com.docker.compose.project.working_dir`), image, state, Docker's status and
   every published TCP port. A stopped container keeps no port column in
   `docker ps`, so those mappings are read back from
-  `docker inspect … .HostConfig.PortBindings` in one batch.
+  `docker inspect … .HostConfig.PortBindings` in one batch. Each project's
+  containers are grouped: the application's row first (`main`, `children`),
+  the services inside it after (`depth: 1`, `parent`).
 - `quickshell/services/ServersService.qml` — `startContainer` and
-  `stopContainer`, one `busy` key, and the counts behind the status line.
+  `stopContainer`, one `busy` key, the counts behind the status line, and
+  `visibleServers` / `toggleCollapsed` for the folds.
+- `quickshell/services/SettingsService.qml` — `serversCollapsed`, the Compose
+  projects whose inside rows are hidden, kept in the shell's settings file.
 - `quickshell/bar/island/ServersPanel.qml` — one row per container (`key`
   identity), the `docker` glyph, every port in the port cell (`:1025  :8025`,
-  or `—`), and the state-dependent rounds: open/copy/stop while running,
-  **play** while stopped.
-- `quickshell/theme/Tr.qml` — the new copy ("Starting", "stopped").
+  or `—`), a **MAIN** badge and a chevron on the application row, an indented
+  `└` row per service inside it, and the state-dependent rounds: open/copy/stop
+  while running, **play** while stopped.
+- `quickshell/theme/Tr.qml` — the new copy ("Starting", "stopped", "MAIN",
+  "inside").
 
 Behaviour:
 
 - One row per container, running and stopped, with or without published ports
   (the worker has none, the init job is stopped). Native servers stay one row
   per port.
+- A Compose project is folded under its application row. The application is
+  the service named `app`/`web`/`server`/`frontend`/`api`/`backend`, else the
+  first with a published port, else the first running one; the service name is
+  shown on the inside rows, the project name on the MAIN row.
+- The chevron on the MAIN row hides the services inside it and shows
+  `N inside`; the project joins `serversCollapsed` in
+  `~/.local/state/quickshell/settings.json`, so the fold survives a reload. The
+  panel's height follows the visible rows.
 - **Play** starts a Compose container through its project:
   `docker compose -p <project> --project-directory <dir> -f <files> up -d
   --no-recreate`, so dependencies come up in order and a stack stopped with
@@ -224,10 +239,18 @@ Behaviour:
   the native list is shown — no error, no delay beyond the 8 s timeout.
 
 Checked here with Docker Desktop: the project's `app` (3000), `db` (5432),
-`mailpit` (1025, 8025) and `worker` (no port) appear; `storage-init` appears as
-stopped. Stopping the stack showed every container with a play round, and
-starting one brought the whole project back (worker and init included). A
-throwaway Compose project on 8097 did the same and was removed afterwards.
+`mailpit` (1025, 8025) and `worker` (no port) appear under one MAIN row, with
+`storage-init` as a stopped service inside it. The chevron collapses the four
+inside rows to `4 inside` and the choice survives a reload. Stopping the stack
+showed every container with a play round, and starting one brought the whole
+project back (worker and init included). A throwaway Compose project on 8097
+did the same and was removed afterwards.
+
+```sh
+python3 ~/.config/quickshell/scripts/servers.py list
+python3 ~/.config/quickshell/scripts/servers.py start-container <name>
+python3 ~/.config/quickshell/scripts/servers.py stop-container <name>
+```
 
 ```sh
 python3 ~/.config/quickshell/scripts/servers.py list

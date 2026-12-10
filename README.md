@@ -311,8 +311,11 @@ files I touched are listed next to each change, so you can diff them against
 - **Servers panel sees Docker.** <kbd>SUPER</kbd> <kbd>O</kbd> lists every
   container — running or stopped, with a port or none — and starts one from its
   row; a Compose container brings its whole project up with the dependencies in
-  order (`quickshell/scripts/servers.py`,
+  order. Each project folds under its application row: a **MAIN** badge and a
+  chevron mark the app, the services inside are indented and can be hidden,
+  and the fold is remembered (`quickshell/scripts/servers.py`,
   `quickshell/services/ServersService.qml`,
+  `quickshell/services/SettingsService.qml`,
   `quickshell/bar/island/ServersPanel.qml`).
 
 The full record — commands, backups and rollback for each change — is in

@@ -34,13 +34,33 @@ Singleton {
     readonly property int stopped: root.servers.filter(server =>
         server.kind === "docker" && !server.running).length
 
+    // A Compose project's inside rows hide behind its application row, and
+    // the choice is kept in the shell's settings.
+    readonly property var collapsed: SettingsService.serversCollapsed ?? []
+    readonly property var visibleServers: root.servers.filter(server =>
+        (server.depth ?? 0) === 0 || root.collapsed.indexOf(server.parent) < 0)
+
+    function isCollapsed(parent: string): bool {
+        return root.collapsed.indexOf(parent) >= 0
+    }
+
+    function toggleCollapsed(parent: string): void {
+        const list = Array.from(SettingsService.serversCollapsed ?? [])
+        const at = list.indexOf(parent)
+        if (at >= 0)
+            list.splice(at, 1)
+        else
+            list.push(parent)
+        SettingsService.set("serversCollapsed", list)
+    }
+
     // The last thing that went wrong, said once on the panel.
     property string error: ""
 
     // Declared for the island, which is sized before the panel exists.
     readonly property int panelWidth: 620
     readonly property int rowHeight: 76
-    readonly property int panelHeight: 81 + Math.max(2, Math.min(6, root.servers.length)) * (root.rowHeight + 8)
+    readonly property int panelHeight: 81 + Math.max(2, Math.min(6, root.visibleServers.length)) * (root.rowHeight + 8)
 
     property int watchers: 0
 
