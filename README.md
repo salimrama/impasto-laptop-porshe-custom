@@ -300,6 +300,17 @@ files I touched are listed next to each change, so you can diff them against
   (`modules/keybinds.lua`).
 - **Lid switch locks the session and turns the screen off without suspending**
   (`home/.config/hypr/custom/keybinds.lua`).
+- **Login screen matches the lock screen.** SDDM runs the repository's
+  `impasto` greeter over the personal Porsche wallpaper, with the painting that
+  shipped with the theme kept as `background.painting.jpg`
+  (`system/usr/share/sddm/themes/impasto`,
+  `system/etc/sddm.conf.d/10-impasto.conf`).
+- **Nautilus in WhiteSur-Dark.** WhiteSur windows and icons, with the
+  libadwaita colours written to `~/.config/gtk-4.0` (user-level, not versioned
+  in this repository).
+
+The full record — commands, backups and rollback for each change — is in
+[docs/personal-setup.md](docs/personal-setup.md).
 
 ## Credits
 
