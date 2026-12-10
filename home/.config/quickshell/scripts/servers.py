@@ -18,6 +18,10 @@
   stop-container NAME stop a Docker container by name
   start-container NAME
                       start a container, or the Compose project it belongs to
+  images              every repository:tag this user can see
+  volumes             every named volume
+  image-info NAME     the image's exposed TCP ports, for the run form
+  run-image JSON      run a container from `{image, name, ports, env, command}`
 
 A project is a directory with a marker in it (package.json, Cargo.toml, a git
 checkout…), found by walking up from the process's working directory; a
@@ -32,6 +36,8 @@ source. One row per container, stopped ones included.
 
 import json
 import os
+import re
+import shlex
 import signal
 import subprocess
 import sys
@@ -50,6 +56,8 @@ MARKERS = (
 DOCKER_TIMEOUT = 8
 # `docker compose up` may create a missing stack before it starts.
 DOCKER_START_TIMEOUT = 120
+# `docker run` on a local image is quick; a cold pull is not.
+DOCKER_RUN_TIMEOUT = 180
 
 # Compose services that name the application itself, tried in this order.
 MAIN_SERVICES = ("app", "web", "server", "frontend", "api", "backend")
@@ -512,6 +520,211 @@ def start_container(name):
     return {"started": True}
 
 
+def images():
+    """Every image this user can see, one row per repository:tag."""
+    try:
+        result = subprocess.run(
+            ["docker", "images", "--format", "{{json .}}"],
+            capture_output=True, text=True, timeout=DOCKER_TIMEOUT, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    if result.returncode != 0:
+        return []
+
+    rows = []
+    for line in result.stdout.splitlines():
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        repository = entry.get("Repository", "")
+        tag = entry.get("Tag", "")
+        ident = entry.get("ID", "")
+        reference = (f"{repository}:{tag}"
+                     if repository and repository != "<none>" else ident)
+        used = entry.get("Containers", "0")
+        rows.append({
+            "key": f"image:{ident}:{reference}",
+            "id": ident,
+            "repository": repository,
+            "tag": tag,
+            "reference": reference,
+            "size": entry.get("Size", ""),
+            "created": entry.get("CreatedSince", ""),
+            "containers": int(used) if str(used).isdigit() else 0,
+        })
+    rows.sort(key=lambda row: (row["reference"].startswith("<none>"),
+                               row["reference"]))
+    return rows
+
+
+def volumes():
+    """Every named volume, with the Compose project that owns it."""
+    try:
+        result = subprocess.run(
+            ["docker", "volume", "ls", "--format", "{{json .}}"],
+            capture_output=True, text=True, timeout=DOCKER_TIMEOUT, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    if result.returncode != 0:
+        return []
+
+    rows = []
+    for line in result.stdout.splitlines():
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        labels = {}
+        for part in (entry.get("Labels") or "").split(","):
+            key, _, value = part.partition("=")
+            if key:
+                labels[key] = value
+        name = entry.get("Name", "")
+        rows.append({
+            "key": f"volume:{name}",
+            "name": name,
+            "driver": entry.get("Driver", ""),
+            "scope": entry.get("Scope", ""),
+            "mountpoint": entry.get("Mountpoint", ""),
+            "project": labels.get("com.docker.compose.project", ""),
+        })
+    rows.sort(key=lambda row: row["name"])
+    return rows
+
+
+def image_info(name):
+    """The exposed TCP ports of an image, for the run form's suggestion."""
+    if name == "":
+        return {"image": name, "ports": []}
+    try:
+        result = subprocess.run(
+            ["docker", "image", "inspect", "--format",
+             "{{json .Config.ExposedPorts}}", name],
+            capture_output=True, text=True, timeout=DOCKER_TIMEOUT, check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        return {"image": name, "ports": [], "error": str(error)}
+    if result.returncode != 0:
+        return {"image": name, "ports": [],
+                "error": result.stderr.strip() or f"no image named {name}"}
+    try:
+        exposed = json.loads(result.stdout) if result.stdout.strip() else None
+    except ValueError:
+        exposed = None
+    ports = []
+    if isinstance(exposed, dict):
+        for key in exposed:
+            number, _, protocol = key.partition("/")
+            if protocol in ("", "tcp") and number.isdigit():
+                ports.append(int(number))
+    return {"image": name, "ports": sorted(set(ports))}
+
+
+def published_args(text):
+    """`-p host:container` for `3000` or `8080:3000, 3001`, or an error."""
+    args = []
+    for token in re.split(r"[,\s]+", text.strip()):
+        if token == "":
+            continue
+        host, _, container = token.partition(":")
+        container = container or host
+        if not host.isdigit() or not container.isdigit():
+            return None, f"not a port: {token}"
+        host, container = int(host), int(container)
+        if not (1 <= host <= 65535 and 1 <= container <= 65535):
+            return None, f"out of range: {token}"
+        args += ["-p", f"{host}:{container}"]
+    return args, None
+
+
+def env_args(text):
+    """`-e KEY=value` for every line, or an error."""
+    args = []
+    for line in text.replace(";", "\n").splitlines():
+        line = line.strip()
+        if line == "":
+            continue
+        if "=" not in line:
+            return None, f"not KEY=value: {line}"
+        key = line.split("=", 1)[0].strip()
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key):
+            return None, f"not a variable name: {key}"
+        args += ["-e", line]
+    return args, None
+
+
+def container_name(image, requested):
+    """The requested name, or the image with the time, made unique."""
+    if requested != "":
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", requested):
+            return None, f"not a container name: {requested}"
+        return requested, None
+    base = os.path.basename(image.split("@")[0]).split(":")[0]
+    base = re.sub(r"[^a-z0-9_.-]+", "-", base.lower()).strip("-") or "container"
+    name = f"{base}-{time.strftime('%H%M%S')}"
+    try:
+        done = subprocess.run(
+            ["docker", "ps", "-a", "--format", "{{.Names}}"],
+            capture_output=True, text=True, timeout=DOCKER_TIMEOUT, check=False,
+        )
+        held = set(done.stdout.split())
+    except (OSError, subprocess.SubprocessError):
+        held = set()
+    if name in held:
+        for index in range(2, 100):
+            candidate = f"{name}-{index}"
+            if candidate not in held:
+                return candidate, None
+        return None, f"no free name near {name}"
+    return name, None
+
+
+def run_image(payload):
+    """Run an image detached, with the form's ports, environment and command."""
+    image = str(payload.get("image", "")).strip()
+    if image == "":
+        return {"error": "no image given"}
+    try:
+        exists = subprocess.run(
+            ["docker", "image", "inspect", image],
+            capture_output=True, text=True, timeout=DOCKER_TIMEOUT, check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        return {"error": f"docker is not reachable: {error}"}
+    if exists.returncode != 0:
+        return {"error": exists.stderr.strip() or f"no image named {image}"}
+
+    name, error = container_name(image, str(payload.get("name", "")).strip())
+    if error:
+        return {"error": error}
+    ports, error = published_args(str(payload.get("ports", "")))
+    if error:
+        return {"error": error}
+    environment, error = env_args(str(payload.get("env", "")))
+    if error:
+        return {"error": error}
+    try:
+        command = shlex.split(str(payload.get("command", "")))
+    except ValueError as problem:
+        return {"error": f"cannot read the command: {problem}"}
+
+    argv = ["docker", "run", "-d", "--name", name] + ports + environment
+    argv += [image] + command
+    try:
+        done = subprocess.run(
+            argv, capture_output=True, text=True,
+            timeout=DOCKER_RUN_TIMEOUT, check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        return {"error": f"docker could not run {image}: {error}"}
+    if done.returncode != 0:
+        return {"error": done.stderr.strip() or f"docker could not run {image}"}
+    return {"started": True, "name": name}
+
+
 def main():
     verb = sys.argv[1] if len(sys.argv) > 1 else "list"
     if verb == "list":
@@ -522,6 +735,21 @@ def main():
         print(json.dumps(stop_container(sys.argv[2])))
     elif verb == "start-container" and len(sys.argv) == 3:
         print(json.dumps(start_container(sys.argv[2])))
+    elif verb == "images":
+        print(json.dumps({"images": images()}))
+    elif verb == "volumes":
+        print(json.dumps({"volumes": volumes()}))
+    elif verb == "image-info" and len(sys.argv) == 3:
+        print(json.dumps(image_info(sys.argv[2])))
+    elif verb == "run-image" and len(sys.argv) == 3:
+        try:
+            payload = json.loads(sys.argv[2])
+        except ValueError:
+            payload = None
+        if not isinstance(payload, dict):
+            print(json.dumps({"error": "bad payload"}))
+        else:
+            print(json.dumps(run_image(payload)))
     else:
         print(__doc__, file=sys.stderr)
         sys.exit(2)

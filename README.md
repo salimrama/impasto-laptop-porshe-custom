@@ -308,11 +308,15 @@ files I touched are listed next to each change, so you can diff them against
 - **Nautilus in WhiteSur-Dark.** WhiteSur windows and icons, with the
   libadwaita colours written to `~/.config/gtk-4.0` (user-level, not versioned
   in this repository).
-- **Docker panel.** <kbd>SUPER</kbd> <kbd>SHIFT</kbd> <kbd>O</kbd> opens the
-  Servers rows with containers only — same MAIN badge, fold, ports and
-  start/stop rounds, no native servers (`quickshell/bar/widgets/DynamicIsland.qml`,
+- **Docker panel.** <kbd>SUPER</kbd> <kbd>SHIFT</kbd> <kbd>O</kbd> opens a
+  Docker-only panel with three tabs — containers, images and volumes — and a
+  run form for an image (name, ports, environment, command). The container rows
+  keep the MAIN badge, fold, ports and start/stop rounds
+  (`quickshell/bar/widgets/DynamicIsland.qml`,
   `quickshell/bar/island/ServersPanel.qml`,
-  `quickshell/services/ServersService.qml`, `quickshell/Commands.qml`,
+  `quickshell/bar/island/DockerRunPanel.qml`,
+  `quickshell/services/ServersService.qml`,
+  `quickshell/scripts/servers.py`, `quickshell/Commands.qml`,
   `quickshell/shell.qml`, `hypr/modules/keybinds.lua`).
 - **Servers panel sees Docker.** <kbd>SUPER</kbd> <kbd>O</kbd> lists every
   container — running or stopped, with a port or none — and starts one from its

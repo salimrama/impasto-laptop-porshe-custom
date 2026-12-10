@@ -119,6 +119,8 @@ Rectangle {
         servers:    { width: ServersService.panelWidth, height: ServersService.panelHeight },
         // The same rows, containers only.
         docker:     { width: ServersService.panelWidth, height: ServersService.dockerPanelHeight },
+        // The Images tab's run form.
+        dockerRun:  { width: 620, height: 420 },
         screentime: { width: 940,  height: 614 },
         camera:     { width: CameraService.panelWidth, height: CameraService.panelHeight },
         player:     { width: 980,  height: 330 },
@@ -211,6 +213,7 @@ Rectangle {
         machines: machinesPanel,
         servers: serversPanel,
         docker: dockerPanel,
+        dockerRun: dockerRunPanel,
         screentime: screenTimePanel,
         camera: cameraPanel,
         player: mediaPanel,
@@ -225,6 +228,10 @@ Rectangle {
     })
 
     function open(panel: string): void {
+        // The Docker panel always opens on its first tab; the run form goes
+        // back to it when the image has started.
+        if (panel === "docker")
+            ServersService.dockerTab = "containers"
         // A card in the island asking for its piece's detail.
         if (panel === "media" || panel === "weather") {
             ModuleService.activate(panel)
@@ -712,7 +719,22 @@ Rectangle {
         id: dockerPanel
         ServersPanel {
             containersOnly: true
+            onRunRequested: image => {
+                ServersService.runTarget = image
+                root.open("dockerRun")
+            }
             onClosed: root.close()
+        }
+    }
+
+    Component {
+        id: dockerRunPanel
+        DockerRunPanel {
+            onClosed: root.close()
+            onStarted: {
+                ServersService.dockerTab = "containers"
+                root.open("docker")
+            }
         }
     }
 

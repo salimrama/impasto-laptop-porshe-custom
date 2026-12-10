@@ -18,7 +18,7 @@ below.
 | File manager (Nautilus) | WhiteSur-Dark windows and WhiteSur-dark icons | no (user-level) |
 | Login screen (SDDM) | the `impasto` theme, over the personal Porsche wallpaper | yes (theme + config) |
 | Servers panel | Docker containers (running and stopped), opened, started or stopped | yes (code) |
-| Docker panel | the same rows, containers only, on <kbd>SUPER</kbd> <kbd>SHIFT</kbd> <kbd>O</kbd> | yes (code) |
+| Docker panel | containers, images and volumes, plus a run form for an image | yes (code) |
 
 The rest of the personal changes (gestures, scroll speed, gaps) are listed in
 the README's [Personal changes](../README.md#personal-changes).
@@ -264,29 +264,51 @@ python3 ~/.config/quickshell/scripts/servers.py stop-container <name>
 ## 5. Docker panel
 
 The Servers panel mixes native development servers with containers. A second
-entry, opened with <kbd>SUPER</kbd> <kbd>SHIFT</kbd> <kbd>O</kbd>, is the same
-panel without the native servers: only the Docker containers, with the same
-MAIN badge, fold, ports, start/stop and open/copy rounds.
+entry, opened with <kbd>SUPER</kbd> <kbd>SHIFT</kbd> <kbd>O</kbd>, is Docker
+only, with three tabs: **Containers**, **Images** and **Volumes**. It always
+opens on Containers; the tab is not remembered.
 
 Files changed (all under `home/.config/`):
 
-- `quickshell/bar/widgets/DynamicIsland.qml` — a `docker` panel id, sized from
-  `ServersService.dockerPanelHeight` and loading
-  `ServersPanel { containersOnly: true }`.
+- `quickshell/bar/widgets/DynamicIsland.qml` — the `docker` panel id, sized
+  from `ServersService.dockerPanelHeight`, and a `dockerRun` id for the form;
+  opening `docker` resets the tab to containers.
 - `quickshell/bar/island/ServersPanel.qml` — `containersOnly` reads
-  `ServersService.visibleContainers`, its own empty state and status line, and
-  keeps the rest of the row code shared.
-- `quickshell/services/ServersService.qml` — `containers`, `visibleContainers`,
-  `dockerListening`, `containersExposed`, `dockerPanelHeight`.
+  `ServersService.visibleContainers`; a `SegmentedControl` with the three
+  counts; Images and Volumes lists with their own rows and empty states.
+- `quickshell/bar/island/DockerRunPanel.qml` — the Images tab's run form.
+- `quickshell/services/ServersService.qml` — `dockerTab`, `dockerOpen`,
+  `images`, `volumes`, the listers, `dockerPanelHeight` per tab, and the run
+  form's `runTarget`, `runPortsHint`, `startImage`.
+- `quickshell/scripts/servers.py` — `images`, `volumes`, `image-info` and
+  `run-image` verbs (`docker run` is assembled here, never in a shell).
 - `quickshell/Commands.qml`, `quickshell/shell.qml`,
   `hypr/modules/keybinds.lua` — the `docker` panel name and the
   <kbd>SUPER</kbd> <kbd>SHIFT</kbd> <kbd>O</kbd> binding.
-- `quickshell/theme/Tr.qml` — the "No containers" copy.
+- `quickshell/theme/Tr.qml` — the tab, empty-state and form copy.
 
-Verified with a native `python3 -m http.server 8099` running beside the
-containers: the Servers panel showed both (`1 listening · 5 stopped · 1 open
-to the network`), the Docker panel only the five containers (`0 listening ·
-5 stopped`), and the key opened and closed it.
+Behaviour:
+
+- **Containers** — as before: MAIN badge, fold, ports, open/copy/start/stop.
+- **Images** — one row per `repository:tag`: ID, size, age and how many
+  containers use it. The round copies the reference; the play opens the run
+  form.
+- **Volumes** — name, driver, Compose project and mountpoint; the round copies
+  the mountpoint.
+- **Run form** — image read from the row; optional name (automatic when
+  empty), `host:container` ports (comma separated; the image's exposed ports
+  are the placeholder), environment (`KEY=value`, semicolon separated) and
+  command. Run builds `docker run -d --name … -p … -e … IMAGE [command]` and
+  returns to Containers, where the new container appears. A standalone run of
+  a Compose image does not inherit its env, volumes or dependencies.
+- The tab labels carry the counts; images and volumes are read once on opening
+  and the active tab is refreshed with the panel.
+- No remove actions for images or volumes.
+
+Verified here: 9 images and 14 volumes listed; `alpine:3.25.0` was run from the
+form with `sleep 90` and no ports, appeared under Containers as a running row,
+and was stopped and removed afterwards. The tab counts read `Containers · 6`,
+`Images · 9`, `Volumes · 14` during that run.
 
 ---
 

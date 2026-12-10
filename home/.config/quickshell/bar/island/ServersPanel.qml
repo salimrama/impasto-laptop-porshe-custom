@@ -15,6 +15,7 @@ import Quickshell
 
 import "../../theme"
 import "../../services"
+import "../../components"
 
 // A row per listening port: the project it was started in, what runs it and
 // for how long, the port, and whether more than this machine can reach it.
@@ -23,6 +24,8 @@ ColumnLayout {
     id: root
 
     signal closed()
+    // Asked for by the Images tab: the island opens the run form.
+    signal runRequested(string image)
 
     // The island's Servers panel shows every row; the Docker panel the same
     // list without the native servers.
@@ -30,12 +33,22 @@ ColumnLayout {
 
     spacing: 14
 
-    Component.onCompleted: ServersService.subscribe()
-    Component.onDestruction: ServersService.release()
+    Component.onCompleted: {
+        ServersService.subscribe()
+        if (root.containersOnly)
+            ServersService.dockerOpen = true
+    }
+
+    Component.onDestruction: {
+        ServersService.release()
+        if (root.containersOnly)
+            ServersService.dockerOpen = false
+    }
 
     readonly property var glyphs: ({
         node: "󰎙", deno: "󰛦", python: "󰌠", rust: "󱘗", go: "󰟓",
-        ruby: "󰴭", php: "󰌟", java: "󰬷", docker: "\ue7b0", other: "󰒋"
+        ruby: "󰴭", php: "󰌟", java: "󰬷", docker: "\ue7b0",
+        image: "󰋩", volume: "󰋊", other: "󰒋"
     })
 
     // The line under the list: every row in the Servers panel, Docker only in
@@ -44,6 +57,10 @@ ColumnLayout {
         if (ServersService.error !== "")
             return ServersService.error
         if (root.containersOnly) {
+            if (ServersService.dockerTab === "images")
+                return `${ServersService.images.length} ${Tr.t("images")}`
+            if (ServersService.dockerTab === "volumes")
+                return `${ServersService.volumes.length} ${Tr.t("volumes")}`
             if (ServersService.containers.length === 0)
                 return Tr.t("No containers")
             return `${ServersService.dockerListening} ${Tr.t("listening")}`
@@ -97,11 +114,30 @@ ColumnLayout {
         }
     }
 
+    // ── TABS ────────────────────────────────────────────────────────────────
+    //
+    // The Docker panel's three lists; the Servers panel has none.
+
+    SegmentedControl {
+        visible: root.containersOnly
+        Layout.fillWidth: true
+        stretch: true
+        labelled: true
+        current: ServersService.dockerTab
+        options: [
+            { id: "containers", label: `${Tr.t("Containers")} · ${ServersService.containers.length}`, icon: "󰏗" },
+            { id: "images", label: `${Tr.t("Images")} · ${ServersService.images.length}`, icon: "󰋩" },
+            { id: "volumes", label: `${Tr.t("Volumes")} · ${ServersService.volumes.length}`, icon: "󰋊" }
+        ]
+        onSelected: id => ServersService.dockerTab = id
+    }
+
     // ── SERVERS ─────────────────────────────────────────────────────────────
 
     Item {
         Layout.fillWidth: true
         Layout.fillHeight: true
+        visible: !root.containersOnly || ServersService.dockerTab === "containers"
 
         Text {
             anchors.centerIn: parent
@@ -353,6 +389,242 @@ ColumnLayout {
                         live: !server.busy
                         onPressed: ServersService.startContainer(
                             server.modelData.container, server.modelData.key)
+                    }
+                }
+            }
+        }
+    }
+
+    // ── IMAGES ──────────────────────────────────────────────────────────────
+
+    Item {
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        visible: root.containersOnly && ServersService.dockerTab === "images"
+
+        Text {
+            anchors.centerIn: parent
+            visible: ServersService.imagesLoaded && ServersService.images.length === 0
+            width: parent.width * 0.8
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.WordWrap
+            text: Tr.t("No images.")
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.fontSizeRegular
+            color: Theme.textMuted
+        }
+
+        ListView {
+            id: imageList
+
+            anchors.fill: parent
+            clip: true
+            spacing: 8
+            boundsBehavior: Flickable.StopAtBounds
+
+            model: ScriptModel {
+                values: ServersService.images
+                objectProp: "key"
+            }
+
+            delegate: Rectangle {
+                id: image
+
+                required property var modelData
+
+                width: imageList.width
+                height: ServersService.rowHeight
+                radius: 20
+                color: imageHover.containsMouse ? Theme.islandSurfaceHover : Theme.islandSurface
+
+                Behavior on color { ColorAnimation { duration: Theme.durationFast } }
+
+                MouseArea {
+                    id: imageHover
+                    anchors.fill: parent
+                    hoverEnabled: true
+                }
+
+                Rectangle {
+                    x: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 52
+                    height: 52
+                    radius: 15
+                    color: Theme.island
+
+                    Text {
+                        anchors.centerIn: parent
+                        text: root.glyphs.image
+                        font.family: Theme.fontMono
+                        font.pixelSize: 26
+                        color: Theme.text
+                    }
+                }
+
+                Column {
+                    x: 78
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 300
+                    spacing: 3
+
+                    Text {
+                        width: parent.width
+                        elide: Text.ElideRight
+                        text: image.modelData.reference
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Theme.fontSizeMedium
+                        font.weight: Font.Bold
+                        color: Theme.text
+                    }
+
+                    Text {
+                        width: parent.width
+                        elide: Text.ElideRight
+                        text: [image.modelData.id, image.modelData.size,
+                               image.modelData.created,
+                               image.modelData.containers > 0
+                                   ? `${image.modelData.containers} ${Tr.t("containers")}` : ""]
+                                .filter(part => part !== "").join(" · ")
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Theme.fontSizeSmall
+                        color: Theme.textMuted
+                    }
+                }
+
+                Row {
+                    anchors.right: parent.right
+                    anchors.rightMargin: 14
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 8
+
+                    Round {
+                        glyph: "󰆏"
+                        onPressed: {
+                            ServersService.copyText(image.modelData.reference)
+                            OsdService.requested("󰆏", image.modelData.reference, -1)
+                        }
+                    }
+
+                    Round {
+                        glyph: "󰐊"
+                        onPressed: root.runRequested(image.modelData.reference)
+                    }
+                }
+            }
+        }
+    }
+
+    // ── VOLUMES ─────────────────────────────────────────────────────────────
+
+    Item {
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        visible: root.containersOnly && ServersService.dockerTab === "volumes"
+
+        Text {
+            anchors.centerIn: parent
+            visible: ServersService.volumesLoaded && ServersService.volumes.length === 0
+            width: parent.width * 0.8
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.WordWrap
+            text: Tr.t("No volumes.")
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.fontSizeRegular
+            color: Theme.textMuted
+        }
+
+        ListView {
+            id: volumeList
+
+            anchors.fill: parent
+            clip: true
+            spacing: 8
+            boundsBehavior: Flickable.StopAtBounds
+
+            model: ScriptModel {
+                values: ServersService.volumes
+                objectProp: "key"
+            }
+
+            delegate: Rectangle {
+                id: volume
+
+                required property var modelData
+
+                width: volumeList.width
+                height: ServersService.rowHeight
+                radius: 20
+                color: volumeHover.containsMouse ? Theme.islandSurfaceHover : Theme.islandSurface
+
+                Behavior on color { ColorAnimation { duration: Theme.durationFast } }
+
+                MouseArea {
+                    id: volumeHover
+                    anchors.fill: parent
+                    hoverEnabled: true
+                }
+
+                Rectangle {
+                    x: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 52
+                    height: 52
+                    radius: 15
+                    color: Theme.island
+
+                    Text {
+                        anchors.centerIn: parent
+                        text: root.glyphs.volume
+                        font.family: Theme.fontMono
+                        font.pixelSize: 26
+                        color: Theme.text
+                    }
+                }
+
+                Column {
+                    x: 78
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 380
+                    spacing: 3
+
+                    Text {
+                        width: parent.width
+                        elide: Text.ElideRight
+                        text: volume.modelData.name
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Theme.fontSizeMedium
+                        font.weight: Font.Bold
+                        color: Theme.text
+                    }
+
+                    Text {
+                        width: parent.width
+                        elide: Text.ElideRight
+                        text: [volume.modelData.driver,
+                               volume.modelData.project,
+                               volume.modelData.mountpoint]
+                                .filter(part => part !== "").join(" · ")
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Theme.fontSizeSmall
+                        color: Theme.textMuted
+                    }
+                }
+
+                Row {
+                    anchors.right: parent.right
+                    anchors.rightMargin: 14
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 8
+
+                    Round {
+                        glyph: "󰆏"
+                        onPressed: {
+                            const path = volume.modelData.mountpoint !== ""
+                                ? volume.modelData.mountpoint : volume.modelData.name
+                            ServersService.copyText(path)
+                            OsdService.requested("󰆏", path, -1)
+                        }
                     }
                 }
             }
