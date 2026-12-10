@@ -308,7 +308,7 @@ files I touched are listed next to each change, so you can diff them against
 - **Nautilus in WhiteSur-Dark.** WhiteSur windows and icons, with the
   libadwaita colours written to `~/.config/gtk-4.0` (user-level, not versioned
   in this repository).
-- **Docker panel.** <kbd>SUPER</kbd> <kbd>SHIFT</kbd> <kbd>O</kbd> opens a
+- **Docker panel.** <kbd>SUPER</kbd> <kbd>O</kbd> opens a
   Docker-only panel with three tabs — containers, images and volumes — and a
   run form for an image (name, ports, environment, command). The container rows
   keep the MAIN badge, fold, ports and start/stop rounds
@@ -318,7 +318,7 @@ files I touched are listed next to each change, so you can diff them against
   `quickshell/services/ServersService.qml`,
   `quickshell/scripts/servers.py`, `quickshell/Commands.qml`,
   `quickshell/shell.qml`, `hypr/modules/keybinds.lua`).
-- **Servers panel sees Docker.** <kbd>SUPER</kbd> <kbd>O</kbd> lists every
+- **Servers panel sees Docker.** <kbd>SUPER</kbd> <kbd>SHIFT</kbd> <kbd>O</kbd> lists every
   container — running or stopped, with a port or none — and starts one from its
   row; a Compose container brings its whole project up with the dependencies in
   order. Each project folds under its application row: a **MAIN** badge and a

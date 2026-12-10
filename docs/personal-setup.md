@@ -184,7 +184,7 @@ sudo cp /usr/share/sddm/themes/impasto/background.painting.jpg \
 
 ## 4. Servers panel: Docker containers
 
-The island's Servers panel (<kbd>SUPER</kbd> <kbd>O</kbd>) only knew about user
+The island's Servers panel (<kbd>SUPER</kbd> <kbd>SHIFT</kbd> <kbd>O</kbd>) only knew about user
 processes started inside a project. Docker publishes its ports from its own
 backend/VM, so `ss` names no host process for them and the panel never saw a
 container. The panel now merges a Docker source, stopped containers included,
@@ -264,7 +264,7 @@ python3 ~/.config/quickshell/scripts/servers.py stop-container <name>
 ## 5. Docker panel
 
 The Servers panel mixes native development servers with containers. A second
-entry, opened with <kbd>SUPER</kbd> <kbd>SHIFT</kbd> <kbd>O</kbd>, is Docker
+entry, opened with <kbd>SUPER</kbd> <kbd>O</kbd>, is Docker
 only, with three tabs: **Containers**, **Images** and **Volumes**. It always
 opens on Containers; the tab is not remembered.
 
@@ -284,7 +284,7 @@ Files changed (all under `home/.config/`):
   `run-image` verbs (`docker run` is assembled here, never in a shell).
 - `quickshell/Commands.qml`, `quickshell/shell.qml`,
   `hypr/modules/keybinds.lua` — the `docker` panel name and the
-  <kbd>SUPER</kbd> <kbd>SHIFT</kbd> <kbd>O</kbd> binding.
+  <kbd>SUPER</kbd> <kbd>O</kbd> binding.
 - `quickshell/theme/Tr.qml` — the tab, empty-state and form copy.
 
 Behaviour:
