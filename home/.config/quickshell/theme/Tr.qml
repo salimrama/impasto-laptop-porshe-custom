@@ -623,6 +623,8 @@ QtObject {
             "this machine": "este equipo",
             "the network too": "también la red",
             "Stopping": "Parando",
+            "Starting": "Iniciando",
+            "stopped": "parado(s)",
             "Start a server inside a project, or a container, and its port appears here.": "Arranca un servidor dentro de un proyecto, o un contenedor, y su puerto aparece aquí.",
             "Camera effects": "Efectos de cámara",
             "Effects and reactions for your calls": "Efectos y reacciones para tus llamadas",

@@ -13,9 +13,11 @@
 
   list                every TCP port in LISTEN held by a process of this user
                       started inside a project under $HOME, plus every
-                      published TCP port of a container this user can see
+                      container this user can see
   stop PID PORT       end the server that holds PORT, as Ctrl+C would
   stop-container NAME stop a Docker container by name
+  start-container NAME
+                      start a container, or the Compose project it belongs to
 
 A project is a directory with a marker in it (package.json, Cargo.toml, a git
 checkout…), found by walking up from the process's working directory; a
@@ -24,7 +26,8 @@ from `ss`, which shows the owning process only for this user's own.
 
 Containers publish their ports differently: Docker Desktop forwards them from
 its own VM, so `ss` names no host process for them. The Docker CLI knows the
-owner, the Compose project and the status, so that is the second source.
+owner, the Compose project, the state and the ports, so that is the second
+source. One row per container, stopped ones included.
 """
 
 import json
@@ -45,6 +48,8 @@ MARKERS = (
 
 # Docker Desktop answers in a second or two on a cold call; give it room.
 DOCKER_TIMEOUT = 8
+# `docker compose up` may create a missing stack before it starts.
+DOCKER_START_TIMEOUT = 120
 
 # Executables whose first argument is the program actually running.
 INTERPRETERS = ("node", "nodejs", "bun", "deno", "python", "ruby", "php")
@@ -198,16 +203,57 @@ def describe(pid, btime):
     }
 
 
-def docker_rows():
-    """A row per published TCP port of a container this user can see.
+def stopped_mappings(names):
+    """Published (port, host) of stopped containers, read from their config.
 
-    Docker Desktop forwards from its own VM, so the sockets never name a
-    host process (`ss` shows no pid for them). The CLI knows the owner,
-    the Compose project and the status, so it is the source here.
+    `docker ps -a` drops the port column once a container stops, so the
+    mappings come back from HostConfig instead, one inspect for the batch.
+    """
+    if not names:
+        return {}
+    try:
+        result = subprocess.run(
+            ["docker", "inspect", "--format",
+             "{{.Name}}|{{json .HostConfig.PortBindings}}"] + names,
+            capture_output=True, text=True, timeout=DOCKER_TIMEOUT, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    if result.returncode != 0:
+        return {}
+    found = {}
+    for line in result.stdout.splitlines():
+        name, _, raw = line.partition("|")
+        try:
+            bindings = json.loads(raw) if raw else None
+        except ValueError:
+            continue
+        if not isinstance(bindings, dict):
+            continue
+        mappings = []
+        for key, items in bindings.items():
+            if not key.endswith("/tcp"):
+                continue
+            for item in items or []:
+                port = item.get("HostPort", "")
+                if port.isdigit():
+                    mappings.append((int(port), item.get("HostIp", "")))
+        found[name.lstrip("/")] = mappings
+    return found
+
+
+def docker_containers():
+    """A row per container this user can see, stopped ones included.
+
+    Docker Desktop forwards ports from its own VM, so the sockets never name
+    a host process (`ss` shows no pid for them). The CLI knows the owner,
+    the Compose project, the state and the published ports, so it is the
+    source here. One row per container: a service may publish two ports or
+    none at all.
     """
     try:
         result = subprocess.run(
-            ["docker", "ps", "--format", "{{json .}}"],
+            ["docker", "ps", "-a", "--format", "{{json .}}"],
             capture_output=True, text=True, timeout=DOCKER_TIMEOUT, check=False,
         )
     except (OSError, subprocess.SubprocessError):
@@ -215,7 +261,7 @@ def docker_rows():
     if result.returncode != 0:
         return []
 
-    rows = []
+    entries = []
     for line in result.stdout.splitlines():
         line = line.strip()
         if line == "":
@@ -234,21 +280,37 @@ def docker_rows():
         if working:
             project = os.path.basename(working)
         name = entry.get("Names") or project or entry.get("ID", "")[:12]
-        for port, host in published(entry.get("Ports", "")):
-            rows.append({
-                "pid": 0,
-                "project": project or name,
-                "path": ("~" + working[len(HOME):])
-                    if working.startswith(HOME) else working,
-                "runner": entry.get("Image", ""),
-                "kind": "docker",
-                "started": 0,
-                "since": entry.get("Status", ""),
-                "container": name,
-                "service": labels.get("com.docker.compose.service", ""),
-                "port": port,
-                "network": not loopback(host),
-            })
+        mappings = list(published(entry.get("Ports", "")))
+        entries.append((entry, labels, name, project, working, mappings))
+
+    # A stopped container keeps no port column; ask its config for them.
+    missing = [name for entry, _, name, _, _, mappings in entries
+               if not mappings and entry.get("State") != "running"]
+    extra = stopped_mappings(missing)
+
+    rows = []
+    for entry, labels, name, project, working, mappings in entries:
+        if not mappings:
+            mappings = extra.get(name, [])
+        ports = sorted({port for port, _ in mappings})
+        rows.append({
+            "key": name,
+            "pid": 0,
+            "project": project or name,
+            "path": ("~" + working[len(HOME):])
+                if working.startswith(HOME) else working,
+            "runner": entry.get("Image", ""),
+            "kind": "docker",
+            "started": 0,
+            "since": entry.get("Status", ""),
+            "state": entry.get("State", ""),
+            "running": entry.get("State") == "running",
+            "container": name,
+            "service": labels.get("com.docker.compose.service", ""),
+            "ports": ports,
+            "port": ports[0] if ports else 0,
+            "network": any(not loopback(host) for _, host in mappings),
+        })
     return rows
 
 
@@ -265,11 +327,15 @@ def servers():
             if known[pid] is None:
                 continue
             row = native.setdefault(
-                (pid, port), dict(known[pid], port=port, network=False))
+                (pid, port), dict(known[pid], key=f"{pid}:{port}",
+                                  container="", running=True, ports=[port],
+                                  port=port, network=False))
             row["network"] = row["network"] or not loopback(host)
-    rows = list(native.values())
-    rows.extend(docker_rows())
-    return sorted(rows, key=lambda row: (row["port"], row["project"]))
+    containers = docker_containers()
+    containers.sort(key=lambda row: (not row["running"],
+                                     row["port"] or 10**6, row["project"]))
+    return sorted(native.values(), key=lambda row: (row["port"], row["project"])) \
+        + containers
 
 
 def alive(pid):
@@ -338,6 +404,71 @@ def stop_container(name):
     return {"stopped": True}
 
 
+def start_container(name):
+    """Start a container, or the whole Compose project it belongs to."""
+    if name == "":
+        return {"error": "no container named"}
+    try:
+        listed = subprocess.run(
+            ["docker", "ps", "-a", "--format", "{{json .}}"],
+            capture_output=True, text=True, timeout=DOCKER_TIMEOUT, check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        return {"error": f"docker is not reachable: {error}"}
+
+    entry = None
+    for line in listed.stdout.splitlines():
+        try:
+            found = json.loads(line)
+        except ValueError:
+            continue
+        if found.get("Names") == name:
+            entry = found
+            break
+    if entry is None:
+        return {"error": f"no container named {name}"}
+
+    labels = {}
+    for part in (entry.get("Labels") or "").split(","):
+        key, _, value = part.partition("=")
+        if key:
+            labels[key] = value
+    project = labels.get("com.docker.compose.project", "")
+    working = labels.get("com.docker.compose.project.working_dir", "")
+    configs = [path for path in
+               labels.get("com.docker.compose.project.config_files", "").split(",")
+               if path]
+
+    # A Compose container is started with its project, so the dependencies
+    # come up in order and a stack stopped with `compose stop` resumes whole.
+    if project and working and configs:
+        command = ["docker", "compose", "-p", project,
+                   "--project-directory", working]
+        for path in configs:
+            command += ["-f", path]
+        command += ["up", "-d", "--no-recreate"]
+        try:
+            done = subprocess.run(
+                command, capture_output=True, text=True,
+                timeout=DOCKER_START_TIMEOUT, check=False)
+        except (OSError, subprocess.SubprocessError):
+            done = None
+        if done is not None and done.returncode == 0:
+            return {"started": True, "project": project}
+
+    # No Compose labels, or Compose could not do it: start the one container.
+    try:
+        done = subprocess.run(
+            ["docker", "start", name],
+            capture_output=True, text=True, timeout=30, check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        return {"error": f"docker could not start {name}: {error}"}
+    if done.returncode != 0:
+        return {"error": done.stderr.strip() or f"docker could not start {name}"}
+    return {"started": True}
+
+
 def main():
     verb = sys.argv[1] if len(sys.argv) > 1 else "list"
     if verb == "list":
@@ -346,6 +477,8 @@ def main():
         print(json.dumps(stop(int(sys.argv[2]), int(sys.argv[3]))))
     elif verb == "stop-container" and len(sys.argv) == 3:
         print(json.dumps(stop_container(sys.argv[2])))
+    elif verb == "start-container" and len(sys.argv) == 3:
+        print(json.dumps(start_container(sys.argv[2])))
     else:
         print(__doc__, file=sys.stderr)
         sys.exit(2)

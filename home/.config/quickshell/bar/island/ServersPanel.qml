@@ -96,10 +96,10 @@ ColumnLayout {
             spacing: 8
             boundsBehavior: Flickable.StopAtBounds
 
-            // By port, so a row outlives the list being read again.
+            // By key, so a row outlives the list being read again.
             model: ScriptModel {
                 values: ServersService.servers
-                objectProp: "port"
+                objectProp: "key"
             }
 
             delegate: Rectangle {
@@ -107,24 +107,29 @@ ColumnLayout {
 
                 required property var modelData
 
-                readonly property bool stopping: ServersService.stopping === server.modelData.port
+                readonly property bool busy: ServersService.busy === server.modelData.key
+                readonly property bool running: server.modelData.running
+                readonly property var ports: server.modelData.ports ?? []
+                readonly property bool openable: running && ports.length > 0
 
                 width: serverList.width
                 height: ServersService.rowHeight
                 radius: 20
                 color: open.containsMouse ? Theme.islandSurfaceHover : Theme.islandSurface
-                opacity: server.stopping ? 0.5 : 1
+                opacity: server.busy ? 0.5 : server.running ? 1 : 0.82
 
+                Behavior on opacity { NumberAnimation { duration: Theme.durationFast } }
                 Behavior on color { ColorAnimation { duration: Theme.durationFast } }
 
                 MouseArea {
                     id: open
 
                     anchors.fill: parent
+                    enabled: server.openable
                     hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
+                    cursorShape: server.openable ? Qt.PointingHandCursor : Qt.ArrowCursor
                     onClicked: {
-                        ServersService.open(server.modelData.port)
+                        ServersService.open(server.ports[0])
                         root.closed()
                     }
                 }
@@ -165,7 +170,8 @@ ColumnLayout {
                     Text {
                         width: parent.width
                         elide: Text.ElideRight
-                        text: server.stopping ? Tr.t("Stopping")
+                        text: server.busy
+                            ? Tr.t(server.running ? "Stopping" : "Starting")
                             : [server.modelData.runner,
                                server.modelData.since
                                    || ServersService.uptime(server.modelData.started)]
@@ -182,14 +188,19 @@ ColumnLayout {
                     spacing: 1
 
                     Text {
-                        text: `:${server.modelData.port}`
+                        width: 150
+                        elide: Text.ElideRight
+                        text: server.ports.length > 0
+                            ? server.ports.map(port => `:${port}`).join("  ")
+                            : "—"
                         font.family: Theme.fontMono
-                        font.pixelSize: 22
+                        font.pixelSize: server.ports.length > 1 ? 16 : 22
                         font.weight: Font.Bold
-                        color: Theme.accent
+                        color: server.running ? Theme.accent : Theme.textMuted
                     }
 
                     Text {
+                        visible: server.running && server.ports.length > 0
                         text: Tr.t(server.modelData.network ? "the network too" : "this machine")
                         font.family: Theme.fontFamily
                         font.pixelSize: Theme.fontSizeLabel
@@ -204,32 +215,46 @@ ColumnLayout {
                     spacing: 8
 
                     Round {
+                        visible: server.running
                         glyph: "󰖟"
-                        live: !server.stopping
+                        live: !server.busy && server.openable
                         onPressed: {
-                            ServersService.open(server.modelData.port)
+                            ServersService.open(server.ports[0])
                             root.closed()
                         }
                     }
 
                     Round {
+                        visible: server.running
                         glyph: "󰆏"
-                        live: !server.stopping
+                        live: !server.busy && server.openable
                         onPressed: {
-                            ServersService.copy(server.modelData.port)
-                            OsdService.requested("󰆏", ServersService.url(server.modelData.port), -1)
+                            ServersService.copy(server.ports[0])
+                            OsdService.requested("󰆏", ServersService.url(server.ports[0]), -1)
                         }
                     }
 
                     Round {
+                        visible: server.running
                         glyph: "󰓛"
                         danger: true
-                        live: !server.stopping && ServersService.stopping === 0
+                        live: !server.busy
                         onPressed: server.modelData.kind === "docker"
                             ? ServersService.stopContainer(server.modelData.container,
-                                                           server.modelData.port)
+                                                           server.modelData.key)
                             : ServersService.stop(server.modelData.pid,
-                                                  server.modelData.port)
+                                                  server.modelData.port,
+                                                  server.modelData.key)
+                    }
+
+                    // A stopped container starts again, and a Compose one
+                    // brings its project with it.
+                    Round {
+                        visible: !server.running
+                        glyph: "󰐊"
+                        live: !server.busy
+                        onPressed: ServersService.startContainer(
+                            server.modelData.container, server.modelData.key)
                     }
                 }
             }
@@ -251,7 +276,9 @@ ColumnLayout {
         elide: Text.ElideRight
         text: ServersService.error !== "" ? ServersService.error
             : ServersService.servers.length === 0 ? Tr.t("None listening")
-            : `${ServersService.servers.length} ${Tr.t("listening")}`
+            : `${ServersService.listening} ${Tr.t("listening")}`
+              + (ServersService.stopped > 0
+                  ? ` · ${ServersService.stopped} ${Tr.t("stopped")}` : "")
               + (ServersService.exposed > 0
                   ? ` · ${ServersService.exposed} ${Tr.t("open to the network")}` : "")
         font.family: Theme.fontFamily

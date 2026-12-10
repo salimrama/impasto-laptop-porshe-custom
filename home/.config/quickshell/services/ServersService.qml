@@ -25,6 +25,14 @@ Singleton {
     property bool loaded: false
 
     readonly property int exposed: root.servers.filter(server => server.network).length
+    // What the status line counts: every native port, plus each published
+    // port of a running container. A running container with no port (a
+    // worker) is not listening, and a stopped one is not either.
+    readonly property int listening: root.servers.reduce((total, server) =>
+        total + (server.kind === "docker"
+            ? (server.running ? server.ports.length : 0) : 1), 0)
+    readonly property int stopped: root.servers.filter(server =>
+        server.kind === "docker" && !server.running).length
 
     // The last thing that went wrong, said once on the panel.
     property string error: ""
@@ -96,10 +104,10 @@ Singleton {
         Quickshell.execDetached(["wl-copy", "--", root.url(port)])
     }
 
-    // ── STOPPING ────────────────────────────────────────────────────────────
+    // ── ACTIONS ─────────────────────────────────────────────────────────────
 
-    // The port being stopped, until the script answers.
-    property int stopping: 0
+    // The row being started or stopped, until the script answers.
+    property string busy: ""
 
     readonly property Process stopper: Process {
         stdout: StdioCollector {
@@ -112,28 +120,39 @@ Singleton {
             }
         }
         onExited: {
-            root.stopping = 0
+            root.busy = ""
             root.refresh()
         }
     }
 
-    function stop(pid: int, port: int): void {
+    function stop(pid: int, port: int, key: string): void {
         if (root.stopper.running)
             return
         root.error = ""
-        root.stopping = port
+        root.busy = key
         root.stopper.command = [root.script, "stop", String(pid), String(port)]
         root.stopper.running = true
     }
 
     // Containers stop through Docker, not a signal: `docker stop` has its
     // own grace period and its own name.
-    function stopContainer(name: string, port: int): void {
+    function stopContainer(name: string, key: string): void {
         if (root.stopper.running)
             return
         root.error = ""
-        root.stopping = port
+        root.busy = key
         root.stopper.command = [root.script, "stop-container", name]
+        root.stopper.running = true
+    }
+
+    // A Compose container starts with its whole project, so dependencies
+    // come up in order; the script decides which.
+    function startContainer(name: string, key: string): void {
+        if (root.stopper.running)
+            return
+        root.error = ""
+        root.busy = key
+        root.stopper.command = [root.script, "start-container", name]
         root.stopper.running = true
     }
 }

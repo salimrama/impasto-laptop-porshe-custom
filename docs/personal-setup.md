@@ -17,7 +17,7 @@ below.
 | Workspace strip | sixteen workspaces per screen instead of ten | yes (code) |
 | File manager (Nautilus) | WhiteSur-Dark windows and WhiteSur-dark icons | no (user-level) |
 | Login screen (SDDM) | the `impasto` theme, over the personal Porsche wallpaper | yes (theme + config) |
-| Servers panel | Docker containers and their published ports, opened or stopped | yes (code) |
+| Servers panel | Docker containers (running and stopped), opened, started or stopped | yes (code) |
 
 The rest of the personal changes (gestures, scroll speed, gaps) are listed in
 the README's [Personal changes](../README.md#personal-changes).
@@ -186,39 +186,52 @@ sudo cp /usr/share/sddm/themes/impasto/background.painting.jpg \
 The island's Servers panel (<kbd>SUPER</kbd> <kbd>O</kbd>) only knew about user
 processes started inside a project. Docker publishes its ports from its own
 backend/VM, so `ss` names no host process for them and the panel never saw a
-container. The panel now merges a Docker source.
+container. The panel now merges a Docker source, stopped containers included,
+and starts them from the same rows.
 
 Files changed (all under `home/.config/`):
 
-- `quickshell/scripts/servers.py` — runs
-  `docker ps --format '{{json .}}'` beside `ss`. Each published TCP mapping
-  (`127.0.0.1:3000->3000/tcp`) becomes a row; the Compose project comes from
-  `com.docker.compose.project.working_dir`, else the project label, else the
-  container name. The image and Docker's own status fill the row. A new
-  `stop-container NAME` verb runs `docker stop`.
-- `quickshell/services/ServersService.qml` — `stopContainer(name, port)`.
-- `quickshell/bar/island/ServersPanel.qml` — the `docker` glyph, the `since`
-  field (Docker's "Up 25 minutes"), the stop round branching to Docker, and
-  the empty-state copy.
-- `quickshell/theme/Tr.qml` — the Spanish empty-state string.
+- `quickshell/scripts/servers.py` — runs `docker ps -a --format '{{json .}}'`
+  beside `ss`; one row per container, with the Compose project
+  (`com.docker.compose.project.working_dir`), image, state, Docker's status and
+  every published TCP port. A stopped container keeps no port column in
+  `docker ps`, so those mappings are read back from
+  `docker inspect … .HostConfig.PortBindings` in one batch.
+- `quickshell/services/ServersService.qml` — `startContainer` and
+  `stopContainer`, one `busy` key, and the counts behind the status line.
+- `quickshell/bar/island/ServersPanel.qml` — one row per container (`key`
+  identity), the `docker` glyph, every port in the port cell (`:1025  :8025`,
+  or `—`), and the state-dependent rounds: open/copy/stop while running,
+  **play** while stopped.
+- `quickshell/theme/Tr.qml` — the new copy ("Starting", "stopped").
 
 Behaviour:
 
-- One row per **published** TCP port; containers that publish nothing (a
-  worker, for instance) are not listed, and UDP mappings are skipped.
-- `this machine` or `the network too` follows the bind address, exactly as for
-  native servers.
-- Stopping a container stops the whole container, so a container with two
-  published ports (Mailpit's 1025 and 8025) loses both rows.
-- If Docker is absent, stopped, or refuses the call, `docker ps` fails and
-  only the native list is shown — no error, no delay beyond the 8 s timeout.
+- One row per container, running and stopped, with or without published ports
+  (the worker has none, the init job is stopped). Native servers stay one row
+  per port.
+- **Play** starts a Compose container through its project:
+  `docker compose -p <project> --project-directory <dir> -f <files> up -d
+  --no-recreate`, so dependencies come up in order and a stack stopped with
+  `compose stop` resumes whole. A container without Compose labels gets
+  `docker start <name>`, and a failed Compose call falls back to it.
+- Stop remains `docker stop <name>` for one container.
+- `this machine` or `the network too` follows the bind address, only while the
+  container is running.
+- The status line counts listening ports (`4 listening`) and stopped
+  containers (`· 1 stopped`).
+- If Docker is absent, stopped, or refuses the call, `docker ps` fails and only
+  the native list is shown — no error, no delay beyond the 8 s timeout.
 
-Checked here with Docker Desktop: the Compose project's `app` (3000), `db`
-(5432) and `mailpit` (1025, 8025) appear; the unpublished `worker` does not.
-A throwaway container on 8098 appeared and stopped cleanly.
+Checked here with Docker Desktop: the project's `app` (3000), `db` (5432),
+`mailpit` (1025, 8025) and `worker` (no port) appear; `storage-init` appears as
+stopped. Stopping the stack showed every container with a play round, and
+starting one brought the whole project back (worker and init included). A
+throwaway Compose project on 8097 did the same and was removed afterwards.
 
 ```sh
 python3 ~/.config/quickshell/scripts/servers.py list
+python3 ~/.config/quickshell/scripts/servers.py start-container <name>
 python3 ~/.config/quickshell/scripts/servers.py stop-container <name>
 ```
 
