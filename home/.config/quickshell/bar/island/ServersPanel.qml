@@ -24,6 +24,10 @@ ColumnLayout {
 
     signal closed()
 
+    // The island's Servers panel shows every row; the Docker panel the same
+    // list without the native servers.
+    property bool containersOnly: false
+
     spacing: 14
 
     Component.onCompleted: ServersService.subscribe()
@@ -33,6 +37,29 @@ ColumnLayout {
         node: "󰎙", deno: "󰛦", python: "󰌠", rust: "󱘗", go: "󰟓",
         ruby: "󰴭", php: "󰌟", java: "󰬷", docker: "\ue7b0", other: "󰒋"
     })
+
+    // The line under the list: every row in the Servers panel, Docker only in
+    // the Docker panel.
+    readonly property string status: {
+        if (ServersService.error !== "")
+            return ServersService.error
+        if (root.containersOnly) {
+            if (ServersService.containers.length === 0)
+                return Tr.t("No containers")
+            return `${ServersService.dockerListening} ${Tr.t("listening")}`
+                + (ServersService.stopped > 0
+                    ? ` · ${ServersService.stopped} ${Tr.t("stopped")}` : "")
+                + (ServersService.containersExposed > 0
+                    ? ` · ${ServersService.containersExposed} ${Tr.t("open to the network")}` : "")
+        }
+        if (ServersService.servers.length === 0)
+            return Tr.t("None listening")
+        return `${ServersService.listening} ${Tr.t("listening")}`
+            + (ServersService.stopped > 0
+                ? ` · ${ServersService.stopped} ${Tr.t("stopped")}` : "")
+            + (ServersService.exposed > 0
+                ? ` · ${ServersService.exposed} ${Tr.t("open to the network")}` : "")
+    }
 
     // A round answer: its glyph, lit under the pointer.
     component Round: Rectangle {
@@ -78,11 +105,15 @@ ColumnLayout {
 
         Text {
             anchors.centerIn: parent
-            visible: ServersService.loaded && ServersService.servers.length === 0
+            visible: ServersService.loaded && (root.containersOnly
+                ? ServersService.containers.length === 0
+                : ServersService.servers.length === 0)
             width: parent.width * 0.8
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.WordWrap
-            text: Tr.t("Start a server inside a project, or a container, and its port appears here.")
+            text: root.containersOnly
+                ? Tr.t("No containers. Start one with docker run or Compose.")
+                : Tr.t("Start a server inside a project, or a container, and its port appears here.")
             font.family: Theme.fontFamily
             font.pixelSize: Theme.fontSizeRegular
             color: Theme.textMuted
@@ -98,7 +129,8 @@ ColumnLayout {
 
             // By key, so a row outlives the list being read again.
             model: ScriptModel {
-                values: ServersService.visibleServers
+                values: root.containersOnly
+                    ? ServersService.visibleContainers : ServersService.visibleServers
                 objectProp: "key"
             }
 
@@ -340,13 +372,7 @@ ColumnLayout {
         Layout.preferredHeight: 20
         verticalAlignment: Text.AlignVCenter
         elide: Text.ElideRight
-        text: ServersService.error !== "" ? ServersService.error
-            : ServersService.servers.length === 0 ? Tr.t("None listening")
-            : `${ServersService.listening} ${Tr.t("listening")}`
-              + (ServersService.stopped > 0
-                  ? ` · ${ServersService.stopped} ${Tr.t("stopped")}` : "")
-              + (ServersService.exposed > 0
-                  ? ` · ${ServersService.exposed} ${Tr.t("open to the network")}` : "")
+        text: root.status
         font.family: Theme.fontFamily
         font.pixelSize: Theme.fontSizeSmall
         color: ServersService.error !== "" ? Theme.indicatorBad : Theme.textMuted

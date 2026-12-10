@@ -40,6 +40,14 @@ Singleton {
     readonly property var visibleServers: root.servers.filter(server =>
         (server.depth ?? 0) === 0 || root.collapsed.indexOf(server.parent) < 0)
 
+    // The Docker-only panel reads the same rows without the native servers.
+    readonly property var containers: root.servers.filter(server => server.kind === "docker")
+    readonly property var visibleContainers: root.visibleServers.filter(server => server.kind === "docker")
+    readonly property int dockerListening: root.containers.reduce((total, server) =>
+        total + (server.running ? server.ports.length : 0), 0)
+    readonly property int containersExposed: root.containers.filter(server => server.network).length
+    readonly property int dockerPanelHeight: 81 + Math.max(2, Math.min(6, root.visibleContainers.length)) * (root.rowHeight + 8)
+
     function isCollapsed(parent: string): bool {
         return root.collapsed.indexOf(parent) >= 0
     }

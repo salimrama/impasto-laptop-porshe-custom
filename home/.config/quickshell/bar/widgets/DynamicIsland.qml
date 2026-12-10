@@ -117,6 +117,8 @@ Rectangle {
         machines:   { width: 860,  height: 580 },
         // A row per server, from two to six before it scrolls.
         servers:    { width: ServersService.panelWidth, height: ServersService.panelHeight },
+        // The same rows, containers only.
+        docker:     { width: ServersService.panelWidth, height: ServersService.dockerPanelHeight },
         screentime: { width: 940,  height: 614 },
         camera:     { width: CameraService.panelWidth, height: CameraService.panelHeight },
         player:     { width: 980,  height: 330 },
@@ -208,6 +210,7 @@ Rectangle {
         auth: authPanel,
         machines: machinesPanel,
         servers: serversPanel,
+        docker: dockerPanel,
         screentime: screenTimePanel,
         camera: cameraPanel,
         player: mediaPanel,
@@ -703,6 +706,14 @@ Rectangle {
     Component {
         id: serversPanel
         ServersPanel { onClosed: root.close() }
+    }
+
+    Component {
+        id: dockerPanel
+        ServersPanel {
+            containersOnly: true
+            onClosed: root.close()
+        }
     }
 
     Component {

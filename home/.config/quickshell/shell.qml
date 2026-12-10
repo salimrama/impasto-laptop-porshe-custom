@@ -624,6 +624,12 @@ ShellRoot {
     }
 
     GlobalShortcut {
+        name: "docker"
+        description: "Open the Docker containers"
+        onPressed: root.island?.toggle("docker")
+    }
+
+    GlobalShortcut {
         name: "screentime"
         description: "Open the screen time"
         onPressed: root.island?.toggle("screentime")

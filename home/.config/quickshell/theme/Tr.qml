@@ -627,6 +627,8 @@ QtObject {
             "stopped": "parado(s)",
             "MAIN": "PRINCIPAL",
             "inside": "dentro",
+            "No containers": "Sin contenedores",
+            "No containers. Start one with docker run or Compose.": "Sin contenedores. Arranca uno con docker run o Compose.",
             "Start a server inside a project, or a container, and its port appears here.": "Arranca un servidor dentro de un proyecto, o un contenedor, y su puerto aparece aquí.",
             "Camera effects": "Efectos de cámara",
             "Effects and reactions for your calls": "Efectos y reacciones para tus llamadas",

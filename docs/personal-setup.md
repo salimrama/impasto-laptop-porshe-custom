@@ -18,6 +18,7 @@ below.
 | File manager (Nautilus) | WhiteSur-Dark windows and WhiteSur-dark icons | no (user-level) |
 | Login screen (SDDM) | the `impasto` theme, over the personal Porsche wallpaper | yes (theme + config) |
 | Servers panel | Docker containers (running and stopped), opened, started or stopped | yes (code) |
+| Docker panel | the same rows, containers only, on <kbd>SUPER</kbd> <kbd>SHIFT</kbd> <kbd>O</kbd> | yes (code) |
 
 The rest of the personal changes (gestures, scroll speed, gaps) are listed in
 the README's [Personal changes](../README.md#personal-changes).
@@ -257,6 +258,35 @@ python3 ~/.config/quickshell/scripts/servers.py list
 python3 ~/.config/quickshell/scripts/servers.py start-container <name>
 python3 ~/.config/quickshell/scripts/servers.py stop-container <name>
 ```
+
+---
+
+## 5. Docker panel
+
+The Servers panel mixes native development servers with containers. A second
+entry, opened with <kbd>SUPER</kbd> <kbd>SHIFT</kbd> <kbd>O</kbd>, is the same
+panel without the native servers: only the Docker containers, with the same
+MAIN badge, fold, ports, start/stop and open/copy rounds.
+
+Files changed (all under `home/.config/`):
+
+- `quickshell/bar/widgets/DynamicIsland.qml` — a `docker` panel id, sized from
+  `ServersService.dockerPanelHeight` and loading
+  `ServersPanel { containersOnly: true }`.
+- `quickshell/bar/island/ServersPanel.qml` — `containersOnly` reads
+  `ServersService.visibleContainers`, its own empty state and status line, and
+  keeps the rest of the row code shared.
+- `quickshell/services/ServersService.qml` — `containers`, `visibleContainers`,
+  `dockerListening`, `containersExposed`, `dockerPanelHeight`.
+- `quickshell/Commands.qml`, `quickshell/shell.qml`,
+  `hypr/modules/keybinds.lua` — the `docker` panel name and the
+  <kbd>SUPER</kbd> <kbd>SHIFT</kbd> <kbd>O</kbd> binding.
+- `quickshell/theme/Tr.qml` — the "No containers" copy.
+
+Verified with a native `python3 -m http.server 8099` running beside the
+containers: the Servers panel showed both (`1 listening · 5 stopped · 1 open
+to the network`), the Docker panel only the five containers (`0 listening ·
+5 stopped`), and the key opened and closed it.
 
 ---
 
